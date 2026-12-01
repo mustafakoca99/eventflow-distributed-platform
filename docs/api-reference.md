@@ -1,28 +1,30 @@
-# EventFlow API Reference
+# EventFlow API ve SignalR Referansı
 
-Base URL (via API Gateway): `http://localhost:8080`  
-Direct API URL: `http://localhost:5000`
+Temel Adres (API Gateway üzerinden): `http://localhost:8080`  
+Doğrudan API Adresi: `http://localhost:5000`
 
-## Authentication
+---
 
-Optional JWT Bearer or `X-Api-Key` header enforcement can be toggled in `ApiGateway` via `Auth:RequireApiKey`.
+## Kimlik Doğrulama (Authentication)
 
-### Issue Demo JWT Token
+`ApiGateway` üzerinde `Auth:RequireApiKey` ayarı etkinleştirildiğinde tüm `/api/*` istekleri için geçerli bir `Bearer` JWT token veya `X-Api-Key` başlığı zorunlu hale gelir.
+
+### Demo JWT Token Alma
 ```http
 POST /api/auth/token
 Content-Type: application/json
 
 {
-  "username": "platform-operator",
+  "username": "platform-operatoru",
   "role": "PlatformAdmin"
 }
 ```
 
 ---
 
-## Events
+## Olay Yönetimi (Events)
 
-### Publish Event
+### Olay Yayınlama
 ```http
 POST /api/events
 Content-Type: application/json
@@ -35,85 +37,86 @@ X-Correlation-Id: saga-9001
   "payload": {
     "orderId": "ORD-2026-0001",
     "customerId": "CUST-42",
-    "customerEmail": "buyer@example.com",
+    "customerEmail": "musteri@ornek.com",
     "totalAmount": 299.90,
     "currency": "USD"
   },
   "maxRetries": 3
 }
 ```
-- Returns `202 Accepted` on initial ingestion (`isDuplicate: false`).
-- Returns `200 OK` if the same `Idempotency-Key` was already processed (`isDuplicate: true`).
+- İlk kez gönderilen olayda `202 Accepted` (`isDuplicate: false`) döner.
+- Aynı `Idempotency-Key` ile tekrar gönderildiğinde mükerrer işleme engellenir ve `200 OK` (`isDuplicate: true`) döner.
 
-### Simulate E-Commerce Order Saga
+### E-Ticaret Sipariş Akışı Simülasyonu
 ```http
 POST /api/events/simulate/ecommerce-order
 Content-Type: application/json
 
 {
-  "customerEmail": "buyer@acme.io",
+  "customerEmail": "alici@acme.io",
   "totalAmount": 349.90,
   "currency": "USD",
   "simulateFailure": false,
   "failureStage": "payment"
 }
 ```
-Set `"simulateFailure": true` and `"failureStage": "order" | "payment" | "notification"` to watch exponential backoff retries and Dead Letter Queue capture in real time.
+Üstel geri çekilme (retry) ve Dead Letter Queue akışını canlı test etmek için `"simulateFailure": true` ve `"failureStage": "order" | "payment" | "notification"` değerlerini kullanabilirsiniz.
 
-### List Events
+### Olayları Listeleme
 ```http
 GET /api/events?status=Processed&eventType=order.created&take=50
 ```
 
-### Get Event Detail & Audit Trail
+### Olay Detayı ve Audit Geçmişi
 ```http
 GET /api/events/{id}
 ```
 
 ---
 
-## Dead Letter Queue (DLQ)
+## Dead Letter Queue (DLQ) Yönetimi
 
-### List Dead Letters
+### Hatalı Mesajları Listeleme
 ```http
 GET /api/dead-letters?status=Active&take=50
 ```
 
-### Replay Dead-Lettered Event
+### Dead-Letter Mesajını Tekrar Oynatma (Replay)
 ```http
 POST /api/dead-letters/{id}/replay
 Content-Type: application/json
 
 {
-  "replayedBy": "sre-oncall",
-  "reason": "Downstream payment provider recovered",
+  "replayedBy": "sre-ekibi",
+  "reason": "Ödeme servisi tekrar erişilebilir oldu",
   "resetRetryCount": true
 }
 ```
 
-### Discard Dead-Lettered Event
+### Dead-Letter Mesajını İptal Etme (Discard)
 ```http
-POST /api/dead-letters/{id}/discard?actor=sre-oncall&reason=DuplicatePoisonPill
+POST /api/dead-letters/{id}/discard?actor=sre-ekibi&reason=GecersizVeri
 ```
 
 ---
 
-## Routing Rules, Metrics & Audit
+## Yönlendirme Kuralları, Metrikler ve Denetim Kayıtları
 
-- `GET /api/routing-rules` — List priority-ordered routing rules
-- `POST /api/routing-rules` — Create a wildcard routing rule (e.g. `billing.*`)
-- `GET /api/metrics/dashboard` — Aggregated KPIs, failure rates, status breakdown, and 60-minute throughput series
-- `GET /api/audit-logs?correlationId=...&take=100` — Immutable audit log stream
-- `GET /health` — Service health probe
+- `GET /api/routing-rules` — Öncelik sırasına göre tüm yönlendirme kurallarını listeler.
+- `POST /api/routing-rules` — Wildcard destekli yeni yönlendirme kuralı oluşturur (ör. `billing.*`).
+- `GET /api/metrics/dashboard` — Son 24 saatlik toplam olay sayısı, başarı/hata oranları, ortalama işleme süresi ve 60 dakikalık zaman serisini döner.
+- `GET /api/audit-logs?correlationId=...&take=100` — Değiştirilemez işlem geçmişini (audit log) listeler.
+- `GET /health` — Servis sağlık kontrolü uç noktasıdır.
 
 ---
 
-## Real-Time SignalR Hub
+## Gerçek Zamanlı SignalR Hub
 
-Connect to `/hubs/events`:
-- **Server-to-Client Events**:
-  - `EventUpdated(RealtimeEventNotification)` — Broadcast to all dashboard clients
-  - `CorrelationUpdated(RealtimeEventNotification)` — Targeted to subscribers of a specific correlation ID
-- **Client-to-Server Methods**:
+Bağlantı adresi: `/hubs/events`
+
+- **Sunucudan İstemciye (Server → Client) Olaylar**:
+  - `EventUpdated(RealtimeEventNotification)`: Bağlı tüm dashboard istemcilerine yayınlanır.
+  - `CorrelationUpdated(RealtimeEventNotification)`: Belirli bir `CorrelationId` grubuna abone olan istemcilere yayınlanır.
+- **İstemciden Sunucuya (Client → Server) Metotlar**:
   - `JoinCorrelationGroup(string correlationId)`
   - `LeaveCorrelationGroup(string correlationId)`

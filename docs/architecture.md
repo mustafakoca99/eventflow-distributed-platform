@@ -1,73 +1,74 @@
-# EventFlow Architecture Guide
+# EventFlow Mimari Rehberi
 
-## Overview
+## Genel Bakış
 
-EventFlow is a **distributed, event-driven automation platform** built with **.NET 10**, **Clean Architecture**, **RabbitMQ**, **PostgreSQL**, **Redis**, **SignalR**, **React + TypeScript**, and **OpenTelemetry**.
+EventFlow, **.NET 10**, **Clean Architecture**, **RabbitMQ**, **PostgreSQL**, **Redis**, **SignalR**, **React + TypeScript** ve **OpenTelemetry** teknolojileriyle geliştirilmiş **dağıtık ve olay tabanlı (event-driven) bir otomasyon platformu**dur.
 
-It guarantees **at-least-once broker delivery** with **effectively-once business execution** by combining:
+Platform, mesajlaşma katmanında **en az bir kez teslimat (at-least-once delivery)** ve iş mantığı katmanında **etkili olarak tek seferlik yürütme (effectively-once processing)** garantisini şu beş mekanizmanın birleşimiyle sağlar:
+
 1. **Transactional Outbox Pattern** (PostgreSQL + EF Core)
-2. **Distributed Idempotency Engine** (Redis `SET NX PX` at both ingestion and worker layers)
-3. **Exponential Backoff Retry with Jitter** (RabbitMQ TTL-backed delay queues + DLX)
-4. **Dead Letter Queue (DLQ) Management & Replay**
-5. **Real-Time Observability** (SignalR push stream + OpenTelemetry tracing & metrics)
+2. **Dağıtık Idempotency Motoru** (Hem alım hem worker katmanında Redis `SET NX PX`)
+3. **Jitter Destekli Exponential Backoff Retry** (RabbitMQ TTL tabanlı gecikme kuyrukları + DLX)
+4. **Dead Letter Queue (DLQ) Yönetimi ve Tekrar Oynatma (Replay)**
+5. **Gerçek Zamanlı Gözlemlenebilirlik** (SignalR anlık akış + OpenTelemetry izleme ve metrikler)
 
 ---
 
-## System Topology
+## Sistem Topolojisi
 
 ```mermaid
 flowchart LR
-    Client["React Dashboard / External APIs"] --> GW["API Gateway (YARP)<br/>Auth · Sliding Window Rate Limit"]
-    GW --> API["EventFlow.Api<br/>Validation · Routing · Outbox · SignalR"]
-    API <--> Redis[("Redis<br/>Idempotency Locks")]
+    Client["React Panel / Harici API'ler"] --> GW["API Gateway (YARP)<br/>Kimlik Doğrulama · Hız Sınırlama"]
+    GW --> API["EventFlow.Api<br/>Doğrulama · Yönlendirme · Outbox · SignalR"]
+    API <--> Redis[("Redis<br/>Idempotency Kilitleri")]
     API <--> PG[("PostgreSQL<br/>Events · Outbox · DLQ · Audit")]
-    API -->|Outbox Relay| RMQ["RabbitMQ<br/>Topic Exchange · Retry · DLX/DLQ"]
+    API -->|Outbox Dağıtıcısı| RMQ["RabbitMQ<br/>Topic Exchange · Retry · DLX/DLQ"]
     RMQ --> OW["OrderWorker"]
     RMQ --> PW["PaymentWorker"]
     RMQ --> NW["NotificationWorker"]
     OW & PW & NW --> PG
     OW & PW & NW --> Redis
-    OW & PW & NW -.->|Real-time Status| API
+    OW & PW & NW -.->|Canlı Durum| API
     API & OW & PW & NW & GW -.->|OTLP| OTEL["OpenTelemetry Collector<br/>Jaeger · Prometheus"]
 ```
 
 ---
 
-## Clean Architecture Layer Boundaries
+## Clean Architecture Katman Sınırları
 
-Enforced automatically by `tests/ArchitectureTests`:
+Katman kuralları `tests/ArchitectureTests` altındaki `NetArchTest` testleriyle otomatik olarak denetlenir:
 
-| Layer | Project | Responsibilities | Forbidden Dependencies |
-|-------|---------|-----------------|------------------------|
-| **Contracts** | `EventFlow.Contracts` | Event envelopes, DTOs, routing constants | Domain, Application, Infrastructure, Api, Workers |
-| **Domain** | `EventFlow.Domain` | Entities, state machines, invariants, domain exceptions | Application, Infrastructure, EF Core, RabbitMQ, Redis |
-| **Application** | `EventFlow.Application` | Use cases, FluentValidation, Routing Engine, Retry Policy, Abstractions | Infrastructure, Api, Workers, EF Core, RabbitMQ, Redis |
-| **Infrastructure** | `EventFlow.Infrastructure` | EF Core DbContext, Repositories, RabbitMQ Broker, Redis Store, OpenTelemetry | Api, Workers |
-| **Presentation / Hosts** | `EventFlow.Api`, `EventFlow.Workers`, `ApiGateway` | HTTP/SignalR endpoints, RabbitMQ consumers, YARP gateway | — |
-
----
-
-## RabbitMQ Exchange & Queue Topology
-
-| Component | Type | Purpose |
-|-----------|------|---------|
-| `eventflow.events` | Topic Exchange (durable) | Primary routing exchange for all domain events |
-| `eventflow.retry` | Direct Exchange (durable) | Schedules transient failures with exponential TTL backoff |
-| `eventflow.dlx` | Topic Exchange (durable) | Dead Letter Exchange receiving poison messages |
-| `eventflow.orders.queue` | Queue (`order.#`, `inventory.#`) | Consumed by `OrderWorker` |
-| `eventflow.payments.queue` | Queue (`payment.#`) | Consumed by `PaymentWorker` |
-| `eventflow.notifications.queue` | Queue (`notification.#`) | Consumed by `NotificationWorker` |
-| `eventflow.dlq` | Queue (`#` on `eventflow.dlx`) | Persistent Dead Letter Queue |
+| Katman | Proje | Sorumluluklar | Yasaklı Bağımlılıklar |
+|--------|-------|---------------|-----------------------|
+| **Contracts** | `EventFlow.Contracts` | Olay zarfları (`EventEnvelope`), DTO'lar, yönlendirme sabitleri | Domain, Application, Infrastructure, Api, Workers |
+| **Domain** | `EventFlow.Domain` | Varlıklar (Entities), durum makineleri, iş kuralları, domain istisnaları | Application, Infrastructure, EF Core, RabbitMQ, Redis |
+| **Application** | `EventFlow.Application` | Kullanım senaryoları, FluentValidation, Yönlendirme Motoru, Retry Politikası, Soyutlamalar | Infrastructure, Api, Workers, EF Core, RabbitMQ, Redis |
+| **Infrastructure** | `EventFlow.Infrastructure` | EF Core DbContext, Repository'ler, RabbitMQ Broker, Redis deposu, OpenTelemetry | Api, Workers |
+| **Sunum / Host** | `EventFlow.Api`, `EventFlow.Workers`, `ApiGateway` | HTTP/SignalR uç noktaları, RabbitMQ tüketicileri, YARP ağ geçidi | — |
 
 ---
 
-## E-Commerce Event Choreography Example
+## RabbitMQ Exchange ve Kuyruk Topolojisi
 
-1. Client calls `POST /api/events/simulate/ecommerce-order` (or `POST /api/events`).
-2. `EventIngestionService` validates the payload, acquires a Redis idempotency lock, resolves the target route, and saves `EventMessage` + `OutboxMessage` + `AuditLog` in a single PostgreSQL transaction.
-3. `OutboxBackgroundProcessor` publishes the envelope to RabbitMQ (`eventflow.events`) and marks the event `Queued`.
-4. `OrderWorker` reserves inventory and emits `payment.requested` via the Outbox.
-5. `PaymentWorker` authorizes payment and emits `notification.send` via the Outbox.
-6. `NotificationWorker` dispatches the customer notification and marks the workflow complete.
-7. Every stage transition broadcasts over **SignalR** (`/hubs/events`) to the React Dashboard and emits **OpenTelemetry** traces/metrics.
-8. Any transient worker exception triggers **Exponential Backoff Retry** (`BaseDelay * 2^(attempt-1)` with ±20% jitter). Once `MaxRetries` is exhausted, the event is persisted in `dead_letter_messages`, routed to `eventflow.dlq`, and can be inspected and **replayed** from the Dashboard or REST API.
+| Bileşen | Tür | Görev |
+|---------|-----|-------|
+| `eventflow.events` | Topic Exchange (kalıcı) | Tüm alan olaylarının ana yönlendirme merkezi |
+| `eventflow.retry` | Direct Exchange (kalıcı) | Geçici hatalarda üstel gecikmeli yeniden deneme yönlendirmesi |
+| `eventflow.dlx` | Topic Exchange (kalıcı) | Deneme hakkı dolan mesajların taşındığı Dead Letter Exchange |
+| `eventflow.orders.queue` | Kuyruk (`order.#`, `inventory.#`) | `OrderWorker` tarafından tüketilir |
+| `eventflow.payments.queue` | Kuyruk (`payment.#`) | `PaymentWorker` tarafından tüketilir |
+| `eventflow.notifications.queue` | Kuyruk (`notification.#`) | `NotificationWorker` tarafından tüketilir |
+| `eventflow.dlq` | Kuyruk (`eventflow.dlx` üzerinde `#`) | Kalıcı Dead Letter kuyruğu |
+
+---
+
+## E-Ticaret Olay Koreografisi (Adım Adım)
+
+1. İstemci `POST /api/events/simulate/ecommerce-order` (veya `POST /api/events`) uç noktasını çağırır.
+2. `EventIngestionService`, yükü doğrular, Redis üzerinde idempotency kilidi alır, hedef rotayı belirler ve `EventMessage` + `OutboxMessage` + `AuditLog` kayıtlarını tek bir PostgreSQL işleminde (transaction) veritabanına yazar.
+3. `OutboxBackgroundProcessor`, bekleyen outbox kaydını RabbitMQ (`eventflow.events`) üzerine yayınlar ve olayı `Queued` durumuna geçirir.
+4. `OrderWorker`, stok rezervasyonunu gerçekleştirir ve Outbox üzerinden `payment.requested` olayını yayınlar.
+5. `PaymentWorker`, ödeme provizyonunu tamamlar ve Outbox üzerinden `notification.send` olayını yayınlar.
+6. `NotificationWorker`, müşteriye onay bildirimini iletir ve süreci `Processed` olarak sonlandırır.
+7. Her durum geçişi **SignalR** (`/hubs/events`) ile React paneline anlık olarak gönderilir ve **OpenTelemetry** üzerinden trace/metrik olarak dışa aktarılır.
+8. Bir worker işleme sırasında hata alırsa **Exponential Backoff Retry** (`BaseDelay * 2^(deneme-1)` + ±%20 jitter) devreye girer. `MaxRetries` sınırı aşıldığında olay `dead_letter_messages` tablosuna ve `eventflow.dlq` kuyruğuna aktarılır; operatörler panelden veya REST API üzerinden mesajı inceleyip yeniden oynatabilir (**Replay**).
