@@ -1,0 +1,158 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: eventflow-postgres
+    environment:
+      POSTGRES_DB: eventflow
+      POSTGRES_USER: eventflow
+      POSTGRES_PASSWORD: eventflow_secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eventflow -d eventflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: eventflow-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: eventflow
+      RABBITMQ_DEFAULT_PASS: eventflow_secret
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: eventflow-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62
+    container_name: eventflow-jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    container_name: eventflow-otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./deploy/otel-collector-config.yaml:/etc/otel-collector-config.yaml
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "8889:8889"
+    depends_on:
+      - jaeger
+
+  prometheus:
+    image: prom/prometheus:v3.0.0
+    container_name: eventflow-prometheus
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    depends_on:
+      - otel-collector
+
+  eventflow-api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    container_name: eventflow-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__PostgreSQL: Host=postgres;Port=5432;Database=eventflow;Username=eventflow;Password=eventflow_secret
+      ConnectionStrings__Redis: redis:6379
+      Database__UseInMemory: "false"
+      RabbitMq__Enabled: "true"
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: "5672"
+      RabbitMq__UserName: eventflow
+      RabbitMq__Password: eventflow_secret
+      Redis__Enabled: "true"
+      Outbox__Enabled: "true"
+      Outbox__PollIntervalMs: "500"
+      OpenTelemetry__OtlpEndpoint: http://otel-collector:4317
+    ports:
+      - "5000:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  eventflow-workers:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.workers
+    container_name: eventflow-workers
+    environment:
+      ConnectionStrings__PostgreSQL: Host=postgres;Port=5432;Database=eventflow;Username=eventflow;Password=eventflow_secret
+      ConnectionStrings__Redis: redis:6379
+      Database__UseInMemory: "false"
+      RabbitMq__Enabled: "true"
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: "5672"
+      RabbitMq__UserName: eventflow
+      RabbitMq__Password: eventflow_secret
+      Redis__Enabled: "true"
+      ApiCallback__BaseUrl: http://eventflow-api:8080
+      OpenTelemetry__OtlpEndpoint: http://otel-collector:4317
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      eventflow-api:
+        condition: service_started
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.gateway
+    container_name: eventflow-api-gateway
+    environment:
+      ReverseProxy__Clusters__eventflow-api-cluster__Destinations__primary__Address: http://eventflow-api:8080
+      RateLimiting__PermitLimit: "200"
+      RateLimiting__WindowSeconds: "60"
+      OpenTelemetry__OtlpEndpoint: http://otel-collector:4317
+    ports:
+      - "8080:8080"
+    depends_on:
+      - eventflow-api
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.frontend
+    container_name: eventflow-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - api-gateway
+
+volumes:
+  pgdata:

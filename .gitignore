@@ -1,0 +1,27 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+TestResults/
+coverage/
+*.trx
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+*.tsbuildinfo
+npm-debug.log*
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Env & Secrets
+.env
+*.local.json

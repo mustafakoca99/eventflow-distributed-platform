@@ -1,0 +1,19 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+
+COPY Directory.Build.props ./
+COPY src/EventFlow.Contracts/EventFlow.Contracts.csproj src/EventFlow.Contracts/
+COPY src/EventFlow.Domain/EventFlow.Domain.csproj src/EventFlow.Domain/
+COPY src/EventFlow.Application/EventFlow.Application.csproj src/EventFlow.Application/
+COPY src/EventFlow.Infrastructure/EventFlow.Infrastructure.csproj src/EventFlow.Infrastructure/
+COPY src/EventFlow.Workers/EventFlow.Workers.csproj src/EventFlow.Workers/
+
+RUN dotnet restore src/EventFlow.Workers/EventFlow.Workers.csproj
+
+COPY src/ src/
+RUN dotnet publish src/EventFlow.Workers/EventFlow.Workers.csproj -c Release -o /app/publish --no-restore
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+COPY --from=build /app/publish .
+ENTRYPOINT ["dotnet", "EventFlow.Workers.dll"]
