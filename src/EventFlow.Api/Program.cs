@@ -66,6 +66,12 @@ if (builder.Configuration.GetValue<bool>("Outbox:Enabled", true))
     builder.Services.AddHostedService<OutboxBackgroundProcessor>();
 }
 
+if (!builder.Configuration.GetValue<bool>("RabbitMq:Enabled") &&
+    builder.Configuration.GetValue<bool>("InMemoryWorkers:Enabled", true))
+{
+    builder.Services.AddHostedService<InMemoryWorkerBackgroundService>();
+}
+
 var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())

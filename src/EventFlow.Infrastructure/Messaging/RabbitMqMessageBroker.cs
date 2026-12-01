@@ -332,10 +332,21 @@ public sealed class InMemoryMessageBroker : IMessageBroker
         await _channel.Writer.WriteAsync((routingKey, envelope), cancellationToken);
     }
 
-    public async Task PublishRetryAsync(EventEnvelope envelope, TimeSpan delay, CancellationToken cancellationToken = default)
+    public Task PublishRetryAsync(EventEnvelope envelope, TimeSpan delay, CancellationToken cancellationToken = default)
     {
         _published.Enqueue((EventRouting.RetryExchangeName, envelope.RoutingKey, envelope));
-        await _channel.Writer.WriteAsync((envelope.RoutingKey, envelope), cancellationToken);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, cancellationToken);
+                await _channel.Writer.WriteAsync((envelope.RoutingKey, envelope), cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }, CancellationToken.None);
+        return Task.CompletedTask;
     }
 
     public Task PublishDeadLetterAsync(EventEnvelope envelope, string consumerName, string errorMessage, CancellationToken cancellationToken = default)
